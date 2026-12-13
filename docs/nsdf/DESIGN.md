@@ -3,6 +3,9 @@
 This page describes how the Endpoints client runs the NSDF recorded-strain
 benchmark
 ([nsdf-fabric/nsdf-mlperf-benchmark](https://github.com/nsdf-fabric/nsdf-mlperf-benchmark)).
+The server route it needs, `POST /v1/scan`, is on that repo's
+[`endpoints-scan-route`](https://github.com/nsdf-fabric/nsdf-mlperf-benchmark/tree/endpoints-scan-route)
+branch, not yet merged into `main`.
 
 ## The workload
 

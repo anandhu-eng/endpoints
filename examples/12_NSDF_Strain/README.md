@@ -1,7 +1,7 @@
 # NSDF recorded-strain benchmark
 
 Runs the NSDF strain-map benchmark
-([nsdf-fabric/nsdf-mlperf-benchmark](https://github.com/nsdf-fabric/nsdf-mlperf-benchmark))
+([nsdf-fabric/nsdf-mlperf-benchmark, branch `endpoints-scan-route`](https://github.com/nsdf-fabric/nsdf-mlperf-benchmark/tree/endpoints-scan-route))
 with the Endpoints client. See [docs/nsdf/DESIGN.md](../../docs/nsdf/DESIGN.md)
 for how it works inside Endpoints.
 
