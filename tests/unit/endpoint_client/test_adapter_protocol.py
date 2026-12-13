@@ -26,6 +26,7 @@ from inference_endpoint.core.types import Query
 from inference_endpoint.dataset_manager.transforms import Transform
 from inference_endpoint.endpoint_client.adapter_protocol import HttpRequestAdapter
 from inference_endpoint.endpoint_client.config import ADAPTER_MAP
+from inference_endpoint.nsdf.adapter import NSDFScanAdapter
 from inference_endpoint.openai.completions_adapter import OpenAITextCompletionsAdapter
 from inference_endpoint.openai.openai_adapter import OpenAIAdapter
 from inference_endpoint.openai.openai_msgspec_adapter import OpenAIMsgspecAdapter
@@ -61,6 +62,7 @@ _ADAPTERS = [
     SGLangGenerateAdapter,
     VideoGenAdapter,
     OpenAIAdapter,
+    NSDFScanAdapter,
 ]
 
 
@@ -87,8 +89,9 @@ def test_encode_query_requires_keyword_only_include_usage(adapter):
         (OpenAIAdapter, {"model": "m", "prompt": "hi", "stream": True}),
         (SGLangGenerateAdapter, {"input_tokens": [1, 2], "stream": True}),
         (VideoGenAdapter, {"prompt": "a cat"}),
+        (NSDFScanAdapter, {"request": {"op": "close", "session_id": "s"}}),
     ],
-    ids=["openai-test-only", "sglang", "videogen"],
+    ids=["openai-test-only", "sglang", "videogen", "nsdf_scan"],
 )
 def test_adapters_without_usage_requests_ignore_include_usage(adapter, data):
     query = Query(id="q", data=data)

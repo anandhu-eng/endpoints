@@ -110,7 +110,13 @@ from inference_endpoint.load_generator.session import (
     PhaseConfig,
     SessionResult,
 )
+from inference_endpoint.load_generator.strategy import (
+    RecordsWriter,
+    SessionBoundStrategy,
+)
 from inference_endpoint.metrics.report import Report
+from inference_endpoint.nsdf.dataset import NSDFScanDataset
+from inference_endpoint.nsdf.strategy import NSDFScanStrategy
 from inference_endpoint.openai.types import requests_multiple_choices
 from inference_endpoint.utils.version import get_version_info
 
@@ -621,7 +627,16 @@ def setup_benchmark(
     rt_settings: RuntimeSettings | None = None
     total_samples = 0
     if dataloader is not None:
-        rt_settings = RuntimeSettings.from_config(config, dataloader.num_samples())
+        # An NSDF run issues at most open + budget steps + close per scan; that
+        # exact bound is the session's stop count (see nsdf/strategy.py).
+        rt_overrides: dict[str, Any] = (
+            {"n_samples_to_issue": dataloader.request_bound()}
+            if isinstance(dataloader, NSDFScanDataset)
+            else {}
+        )
+        rt_settings = RuntimeSettings.from_config(
+            config, dataloader.num_samples(), **rt_overrides
+        )
         if audit_run_spec is not None:
             rt_settings = dataclass_replace(
                 rt_settings,
@@ -691,7 +706,7 @@ def setup_benchmark(
 
 def _build_phases(
     ctx: BenchmarkContext,
-    perf_strategy: AgenticInferenceStrategy | None = None,
+    perf_strategy: SessionBoundStrategy | None = None,
 ) -> list[PhaseConfig]:
     """Build the phase list from BenchmarkContext."""
     phases: list[PhaseConfig] = []
@@ -871,21 +886,42 @@ def _build_agentic_strategy(
     )
 
 
+def _build_nsdf_strategy(ctx: BenchmarkContext) -> NSDFScanStrategy | None:
+    """Build the NSDF closed-loop strategy when the perf dataset is an NSDF map."""
+    if not isinstance(ctx.dataloader, NSDFScanDataset):
+        return None
+    concurrency = ctx.config.settings.load_pattern.target_concurrency
+    assert concurrency is not None
+    return NSDFScanStrategy(ctx.dataloader, concurrency)
+
+
+def _write_strategy_records(
+    perf_strategy: SessionBoundStrategy | None, report_dir: Path
+) -> None:
+    """Let a strategy that keeps its own records write them. Never raises."""
+    if perf_strategy is None or not isinstance(perf_strategy, RecordsWriter):
+        return
+    try:
+        perf_strategy.write_records(report_dir)
+    except Exception:
+        logger.exception("Could not write strategy records")
+
+
 def _wire_on_sample_complete(
     collector: ResponseCollector,
-    agentic_inference_strategy: AgenticInferenceStrategy | None,
+    perf_strategy: SessionBoundStrategy | None,
     publisher: EventPublisherService,
 ) -> Callable[[QueryResult], None]:
-    """Compose the per-sample completion callback (agentic strategy + collector)."""
-    if agentic_inference_strategy is None:
+    """Compose the per-sample completion callback (strategy + collector)."""
+    if perf_strategy is None:
         return collector.on_complete_hook
 
     def _on_sample_complete(result: QueryResult) -> None:
         try:
-            agentic_inference_strategy.on_sample_complete(result)
+            perf_strategy.on_sample_complete(result)
         except Exception:
             logger.exception(
-                "agentic_inference_strategy.on_sample_complete failed (result=%s)",
+                "perf strategy on_sample_complete failed (result=%s)",
                 result.id,
             )
         try:
@@ -893,8 +929,7 @@ def _wire_on_sample_complete(
         except Exception:
             logger.exception("collector.on_complete_hook failed (result=%s)", result.id)
 
-    agentic_inference_strategy._session_on_sample_complete = _on_sample_complete
-    agentic_inference_strategy._session_publisher = publisher
+    perf_strategy.bind_session(_on_sample_complete, publisher)
     return _on_sample_complete
 
 
@@ -947,6 +982,7 @@ async def _run_benchmark_async(
     # idempotent, so the clean-path shutdown below is a harmless second call.
     http_client: HTTPEndpointClient | None = None
     abort_event = asyncio.Event()
+    perf_strategy: SessionBoundStrategy | None = None
     watchdog = RunWatchdog(loop, deadline, abort_event)
     watchdog.bind_task(asyncio.current_task())
     sigint.bind_task(asyncio.current_task(), loop)
@@ -975,9 +1011,11 @@ async def _run_benchmark_async(
 
                 issuer, http_client = await _create_issuer(ctx, loop)
 
-                agentic_inference_strategy = _build_agentic_strategy(ctx)
+                perf_strategy = _build_agentic_strategy(ctx) or _build_nsdf_strategy(
+                    ctx
+                )
                 on_sample_complete = _wire_on_sample_complete(
-                    collector, agentic_inference_strategy, publisher
+                    collector, perf_strategy, publisher
                 )
 
                 session = BenchmarkSession(
@@ -990,7 +1028,7 @@ async def _run_benchmark_async(
                 )
                 watchdog.bind_session(session)
                 sigint.bind_session(session, abort_event)
-                phases = _build_phases(ctx, perf_strategy=agentic_inference_strategy)
+                phases = _build_phases(ctx, perf_strategy=perf_strategy)
 
                 max_issue_duration_ms = (
                     ctx.rt_settings.max_issue_duration_ms
@@ -1096,6 +1134,9 @@ async def _run_benchmark_async(
                             e,
                         )
             finally:
+                # First, so it also runs after a session error or a drain
+                # failure (the drain block above re-raises on a clean run).
+                _write_strategy_records(perf_strategy, ctx.report_dir)
                 # Runs on every path, including a setup error before session.run
                 # (which never reaches the session finally above). pbar.close() is
                 # cosmetic — a failure here (e.g. BrokenPipeError on a closed stderr)

@@ -28,11 +28,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from time import monotonic_ns
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 from ..config.runtime_settings import RuntimeSettings
 from ..config.schema import LoadPatternType
+from ..core.types import QueryResult
 from .delay import make_delay_fn
 from .sample_order import SampleOrder, create_sample_order
 
@@ -108,6 +110,34 @@ class LoadStrategy(Protocol):
         Used by ConcurrencyStrategy to release semaphore slots.
         """
         ...
+
+
+class SessionBoundStrategy(LoadStrategy, Protocol):
+    """A strategy that reacts to each completed sample (agentic, NSDF scans).
+
+    ``execute.py`` composes the session's completion callback, routes every
+    ``QueryResult`` to ``on_sample_complete``, and hands the composed callback
+    and event publisher back through ``bind_session`` so the strategy can
+    report synthetic failures (timeouts) the same way.
+    """
+
+    def on_sample_complete(self, result: QueryResult) -> None: ...
+
+    def bind_session(
+        self,
+        on_sample_complete: Callable[[QueryResult], None],
+        publisher: Any,
+    ) -> None: ...
+
+
+@runtime_checkable
+class RecordsWriter(Protocol):
+    """A strategy that writes its own records into the report directory.
+
+    Called once at the end of every run, after the session ends.
+    """
+
+    def write_records(self, report_dir: Path) -> None: ...
 
 
 # ---------------------------------------------------------------------------

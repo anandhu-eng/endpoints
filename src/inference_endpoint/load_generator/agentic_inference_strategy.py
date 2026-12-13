@@ -19,16 +19,16 @@ import asyncio
 import hashlib
 import logging
 import random
-import time
 from collections import defaultdict
+from collections.abc import Callable
 from typing import Any
 
 from ..config.schema import AgenticInferenceConfig
-from ..core.record import ErrorEventType, EventRecord, SampleEventType
-from ..core.types import ErrorData, QueryResult
+from ..core.types import QueryResult
 from ..dataset_manager.agentic_inference_dataset import ConversationMetadata
 from ..exceptions import InputValidationError
 from .conversation_manager import ConversationManager
+from .inflight import mark_inflight_failed, publish_synthetic_failure
 from .sample_order import (
     SampleOrder,
     SequentialSampleOrder,
@@ -159,8 +159,8 @@ class AgenticInferenceStrategy:
             else False
         )
 
-        # Composite on_sample_complete callback set by execute.py; used by
-        # _handle_timeout to route synthetic failure results.
+        # Composite on_sample_complete callback and event publisher, set by
+        # bind_session(); used by _handle_timeout to route synthetic failures.
         self._session_on_sample_complete: Any | None = None
         self._session_publisher: Any | None = None
 
@@ -557,20 +557,7 @@ class AgenticInferenceStrategy:
             return
         self._timeout_handles.pop(query_id, None)
 
-        conv_id_str: str = ""
-        turn_num: int | None = None
-        if (
-            self._phase_issuer is not None
-            and hasattr(self._phase_issuer, "uuid_to_index")
-            and query_id in self._phase_issuer.uuid_to_index  # type: ignore[attr-defined]
-        ):
-            self._phase_issuer.mark_inflight_complete()
-            if hasattr(self._phase_issuer, "completed_uuids"):
-                self._phase_issuer.completed_uuids.add(query_id)  # type: ignore[attr-defined]
-            if hasattr(self._phase_issuer, "uuid_to_conv_info"):
-                conv_id_str, turn_num = self._phase_issuer.uuid_to_conv_info.pop(  # type: ignore[attr-defined]
-                    query_id, ("", None)
-                )
+        conv_id_str, turn_num = mark_inflight_failed(self._phase_issuer, query_id)
 
         logger.warning(
             "Turn timed out for conversation %s (query=%s)", conv_id, query_id
@@ -606,45 +593,15 @@ class AgenticInferenceStrategy:
         error_type: str,
         error_message: str,
     ) -> None:
-        synthetic_result = QueryResult(
-            id=query_id,
-            error=ErrorData(error_type=error_type, error_message=error_message),
+        publish_synthetic_failure(
+            self._session_publisher,
+            self._session_on_sample_complete,
+            query_id,
+            conv_id,
+            turn,
+            error_type=error_type,
+            error_message=error_message,
         )
-        if self._session_publisher is not None:
-            try:
-                self._session_publisher.publish(
-                    EventRecord(
-                        event_type=ErrorEventType.GENERIC,
-                        timestamp_ns=time.monotonic_ns(),
-                        sample_uuid=query_id,
-                        data=synthetic_result.error,
-                        conversation_id=conv_id,
-                        turn=turn,
-                    )
-                )
-                self._session_publisher.publish(
-                    EventRecord(
-                        event_type=SampleEventType.COMPLETE,
-                        timestamp_ns=time.monotonic_ns(),
-                        sample_uuid=query_id,
-                        data=None,
-                        conversation_id=conv_id,
-                        turn=turn,
-                    )
-                )
-            except Exception:
-                logger.exception(
-                    "Failed to publish synthetic-failure EventRecords (query=%s)",
-                    query_id,
-                )
-        if self._session_on_sample_complete is not None:
-            try:
-                self._session_on_sample_complete(synthetic_result)
-            except Exception:
-                logger.exception(
-                    "on_sample_complete callback raised for synthetic failure (query=%s)",
-                    query_id,
-                )
 
     def _abort_remaining_turns(self, conv_id: str, reason: str) -> int:
         delay_handle = self._delay_handles.pop(conv_id, None)
@@ -672,6 +629,15 @@ class AgenticInferenceStrategy:
             )
             dropped += 1
         return dropped
+
+    def bind_session(
+        self,
+        on_sample_complete: Callable[[QueryResult], None],
+        publisher: Any,
+    ) -> None:
+        """Receive the session's composed completion callback and event publisher."""
+        self._session_on_sample_complete = on_sample_complete
+        self._session_publisher = publisher
 
     def on_query_complete(self, query_id: str) -> None:
         """No-op. Required by LoadStrategy protocol; called by BenchmarkSession."""

@@ -1,0 +1,48 @@
+# NSDF recorded-strain benchmark: one map, one method, closed-loop scans.
+# Start the NSDF reference server first (see README.md), then:
+#   inference-endpoint benchmark from-config --config nsdf_strain.yaml
+name: "nsdf-chess-d2-2-ivr"
+version: "1.0"
+type: "online"
+
+model_params:
+  name: "nsdf-rbf-ivr" # label only; there is no tokenizer
+  streaming: "off"
+
+datasets:
+  - name: chess-d2-2 # one of the nine NSDF maps
+    type: performance
+    path: ${NSDF_DATA_ROOT}/chess-d2-2.npz # from `nsdf-benchmark download`
+    accuracy_config:
+      eval_method: nsdf_reconstruction
+      extras:
+        nrmse_targets: [0.05, 0.03]
+        max_nrmse: null # optional pass/fail limit
+    nsdf:
+      track: reference # locks length_scale=0.2, alpha=0.1
+      method: ivr # random | space_filling | uncertainty | logei | ivr
+      length_scale: 0.2
+      alpha: 0.1
+      seeds: [17, 42, 73, 101, 121, 211, 313, 419, 521, 2026]
+      repeats: 3
+      budget: 64 # or "all"
+      initial_points: 8
+      # Number fields in this block are strict: write 1.0e-3, not 1e-3 (YAML reads
+      # that as text), and do not fill them from ${VAR} (that gives text too).
+      step_timeout_s: 120
+      instrument_profile: null # null: NSDF profile for the map's instrument
+
+settings:
+  load_pattern:
+    type: closed_loop
+    target_concurrency: 2 # scans at the same time
+  client:
+    num_workers: 1
+    max_connections: 4 # >= concurrency; 2x leaves room after a timeout
+    warmup_connections: 0
+  warmup:
+    enabled: false
+
+endpoint_config:
+  endpoints: ["http://127.0.0.1:8000"]
+  api_type: nsdf_scan

@@ -99,6 +99,19 @@ class TestProbeCommandIntegration:
             execute_probe(config)
 
     @pytest.mark.integration
+    def test_probe_rejects_nsdf_scan_api_type(self):
+        """Each NSDF request belongs to a server-side scan session."""
+        config = ProbeConfig(
+            endpoints="http://localhost:8000",
+            model="nsdf",
+            api_type=APIType.NSDF_SCAN,
+            requests=1,
+            prompt="x",
+        )
+        with pytest.raises(InputValidationError, match="nsdf_scan"):
+            execute_probe(config)
+
+    @pytest.mark.integration
     def test_probe_with_invalid_endpoint(self):
         """Test probe fails gracefully with invalid endpoint."""
         config = ProbeConfig(

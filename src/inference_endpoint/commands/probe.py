@@ -97,6 +97,11 @@ async def _probe_async(config: ProbeConfig) -> None:
             "(per-request latencies exceed the probe timeout). "
             "Use a dedicated health check or a benchmark from-config run instead."
         )
+    if api_type == APIType.NSDF_SCAN:
+        raise InputValidationError(
+            "Probe does not support api_type=nsdf_scan (each request belongs to "
+            "a server-side scan session). Use a benchmark from-config run instead."
+        )
 
     # Model: use provided or default to valid OpenAI model name
     model_name = config.model

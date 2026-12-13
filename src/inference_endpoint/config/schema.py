@@ -37,6 +37,7 @@ from pydantic import (
     Discriminator,
     Field,
     SerializerFunctionWrapHandler,
+    StrictInt,
     Tag,
     TypeAdapter,
     field_validator,
@@ -102,6 +103,7 @@ class LoadPatternType(str, Enum):
     AGENTIC_INFERENCE = (
         "agentic_inference"  # Agentic inference conversations with turn sequencing
     )
+    CLOSED_LOOP = "closed_loop"  # NSDF scans: each answer picks the next request
     BURST = "burst"  # Burst pattern (TODO)
     STEP = "step"  # Step pattern (TODO)
 
@@ -143,6 +145,7 @@ class ScorerMethod(str, Enum):
     BFCL_V4 = "bfcl_v4"
     LEGACY_MLPERF_DEEPSEEK_R1 = "legacy_mlperf_deepseek_r1"
     SWE_BENCH = "swe_bench_scorer"
+    NSDF_RECONSTRUCTION = "nsdf_reconstruction"
 
 
 # Audit configuration; runnable test registry lives in compliance/.
@@ -428,6 +431,103 @@ class AgenticInferenceConfig(BaseModel):
     )
 
 
+NSDF_REFERENCE_METHOD = {"length_scale": 0.2, "alpha": 0.1}
+
+
+class NSDFInstrumentProfile(BaseModel):
+    """Instrument timing used for the estimated beam time (NSDF beam-time.json)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    status: Literal["estimated", "calibrated", "scenario"] = Field(
+        description="How the numbers were obtained"
+    )
+    exposure_s: float = Field(
+        gt=0, allow_inf_nan=False, strict=True, description="Per point"
+    )
+    movement_s_per_cm: float = Field(ge=0, allow_inf_nan=False, strict=True)
+    settling_s: float = Field(0.0, ge=0, allow_inf_nan=False, strict=True)
+    description: str | None = None
+
+
+class NSDFConfig(BaseModel):
+    """NSDF recorded-strain scan settings (closed-loop load pattern).
+
+    One run scans one map (``datasets[].path``) with one method. Every
+    combination of ``seeds`` and ``repeats`` is one scan: open a server
+    session, send ``budget`` measurements, close. The first
+    ``initial_points`` come from the seed; the server picks the rest.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    track: Literal["reference", "research"] = Field(
+        "reference",
+        description="reference locks length_scale=0.2 and alpha=0.1",
+    )
+    method: Literal["random", "space_filling", "uncertainty", "logei", "ivr"] = Field(
+        "ivr", description="Point-selection method the server runs"
+    )
+    length_scale: float = Field(
+        0.2,
+        gt=0,
+        allow_inf_nan=False,
+        strict=True,
+        description="RBF kernel length scale",
+    )
+    alpha: float = Field(
+        0.1,
+        gt=0,
+        allow_inf_nan=False,
+        strict=True,
+        description="Gaussian-process noise term",
+    )
+    seeds: tuple[StrictInt, ...] = Field(
+        (17, 42, 73, 101, 121, 211, 313, 419, 521, 2026),
+        min_length=1,
+        description="Seeds; each picks the startup points of its scans",
+    )
+    repeats: StrictInt = Field(1, ge=1, description="Timing repeats per seed")
+    budget: StrictInt | Literal["all"] = Field(
+        64, description='Measurements per scan, or "all" for every point'
+    )
+    initial_points: StrictInt = Field(8, ge=1, description="Seeded startup points")
+    step_timeout_s: float = Field(
+        120.0,
+        gt=0,
+        allow_inf_nan=False,
+        strict=True,
+        description="Per-request timeout; a timeout fails the scan",
+    )
+    instrument_profile: NSDFInstrumentProfile | None = Field(
+        None,
+        description=(
+            "Instrument timing (exposure_s, movement_s_per_cm, settling_s); "
+            "None uses the NSDF profile for the map's instrument"
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _validate_nsdf(self) -> Self:
+        if any(not 0 <= s <= 4294967295 for s in self.seeds):
+            raise ValueError("nsdf.seeds must be integers in [0, 4294967295]")
+        if len(set(self.seeds)) != len(self.seeds):
+            raise ValueError("nsdf.seeds must be distinct")
+        if isinstance(self.budget, int) and not (
+            1 <= self.initial_points <= self.budget
+        ):
+            raise ValueError("nsdf requires 1 <= initial_points <= budget")
+        if self.track == "reference" and (
+            self.length_scale != NSDF_REFERENCE_METHOD["length_scale"]
+            or self.alpha != NSDF_REFERENCE_METHOD["alpha"]
+        ):
+            raise ValueError(
+                "nsdf.track=reference fixes length_scale=0.2 and alpha=0.1; "
+                "use track=research for other values"
+            )
+        return self
+
+
 class Dataset(BaseModel):
     """Dataset configuration.
 
@@ -463,6 +563,9 @@ class Dataset(BaseModel):
     )
     agentic_inference: AgenticInferenceConfig | None = Field(
         None, description="Agentic inference conversation configuration"
+    )
+    nsdf: NSDFConfig | None = Field(
+        None, description="NSDF closed-loop scan configuration"
     )
     # Per-dataset generation config is a first-class capability: different
     # accuracy datasets legitimately want different generation settings (e.g.
@@ -670,7 +773,10 @@ class LoadPattern(BaseModel):
 
     type: Annotated[
         LoadPatternType,
-        cyclopts.Parameter(name="--load-pattern", help="Load pattern type"),
+        cyclopts.Parameter(
+            name="--load-pattern",
+            help="Load pattern type (closed_loop: NSDF scans, config file only)",
+        ),
     ] = LoadPatternType.MAX_THROUGHPUT
     target_qps: Annotated[
         float | None, cyclopts.Parameter(alias="--target-qps", help="Target QPS")
@@ -723,6 +829,10 @@ class LoadPattern(BaseModel):
             raise ValueError(
                 "Agentic inference requires --concurrency (e.g., --concurrency 96)"
             )
+        if self.type == LoadPatternType.CLOSED_LOOP and (
+            not self.target_concurrency or self.target_concurrency <= 0
+        ):
+            raise ValueError("closed_loop requires load_pattern.target_concurrency")
         return self
 
     def __str__(self) -> str:
@@ -733,6 +843,7 @@ class LoadPattern(BaseModel):
         if self.type in (
             LoadPatternType.CONCURRENCY,
             LoadPatternType.AGENTIC_INFERENCE,
+            LoadPatternType.CLOSED_LOOP,
         ):
             return f"{self.type.value} (target_concurrency={self.target_concurrency})"
         if self.type == LoadPatternType.POISSON:
@@ -1289,10 +1400,13 @@ class BenchmarkConfig(WithUpdatesMixin, BaseModel):
                 LoadPatternType.POISSON,
                 LoadPatternType.CONCURRENCY,
                 LoadPatternType.AGENTIC_INFERENCE,
+                LoadPatternType.CLOSED_LOOP,
             ):
                 raise ValueError(
                     "Online mode requires --load-pattern (poisson, concurrency, or agentic_inference)"
                 )
+
+        self._validate_nsdf_run(lp)
 
         # Cross-validate load_pattern.type=agentic_inference against the
         # performance dataset agentic_inference config.
@@ -1370,6 +1484,58 @@ class BenchmarkConfig(WithUpdatesMixin, BaseModel):
         self._apply_ruleset_seed_overrides()
 
         return self
+
+    def _validate_nsdf_run(self, lp: LoadPattern) -> None:
+        """Cross-field rules for NSDF closed-loop runs (shape only, no file reads)."""
+        datasets = self.datasets or []
+        has_nsdf = any(d.nsdf is not None for d in datasets)
+        if lp.type != LoadPatternType.CLOSED_LOOP and not has_nsdf:
+            return
+        if lp.type != LoadPatternType.CLOSED_LOOP or not has_nsdf:
+            raise ValueError(
+                "load_pattern.type=closed_loop and a datasets[].nsdf block must "
+                "be used together"
+            )
+        if len(datasets) != 1:
+            raise ValueError("An nsdf config must have exactly one dataset")
+        ds = datasets[0]
+        if ds.type != DatasetType.PERFORMANCE or ds.agentic_inference is not None:
+            raise ValueError("The nsdf dataset must be a plain performance dataset")
+        if (
+            ds.accuracy_config is None
+            or ds.accuracy_config.eval_method != ScorerMethod.NSDF_RECONSTRUCTION
+        ):
+            raise ValueError(
+                "The nsdf dataset needs accuracy_config.eval_method=nsdf_reconstruction"
+            )
+        if self.endpoint_config.api_type != APIType.NSDF_SCAN:
+            raise ValueError(
+                "load_pattern.type=closed_loop requires api_type=nsdf_scan"
+            )
+        if len(self.endpoint_config.endpoints) != 1:
+            raise ValueError("An nsdf run uses exactly one endpoint URL")
+        client = self.settings.client
+        if client.num_workers != 1:
+            raise ValueError("An nsdf run requires settings.client.num_workers=1")
+        target = lp.target_concurrency or 0
+        if client.max_connections < target:
+            raise ValueError(
+                "An nsdf run requires settings.client.max_connections >= "
+                "target_concurrency (2x is advised)"
+            )
+        if self.settings.warmup.enabled:
+            raise ValueError("Warmup is not supported for nsdf runs")
+        runtime = self.settings.runtime
+        if (
+            runtime.n_samples_to_issue is not None
+            or runtime.max_issue_duration_ms is not None
+        ):
+            raise ValueError(
+                "nsdf runs set the request count themselves; leave "
+                "n_samples_to_issue and max_issue_duration_ms unset"
+            )
+        if self.submission_ref is not None or self.audit is not None:
+            raise ValueError("submission_ref and audit are not supported for nsdf runs")
 
     def _apply_ruleset_seed_overrides(self) -> None:
         """Override runtime + warmup RNG seeds from the selected submission ruleset.

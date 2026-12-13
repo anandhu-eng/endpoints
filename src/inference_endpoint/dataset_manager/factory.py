@@ -23,6 +23,7 @@ from pathlib import Path
 
 from inference_endpoint.config.schema import Dataset as DatasetConfig
 from inference_endpoint.dataset_manager.dataset import Dataset, DatasetFormat
+from inference_endpoint.nsdf.dataset import NSDFScanDataset
 
 from .agentic_inference_dataset import AgenticInferenceDataset
 from .transforms import ColumnRemap, MakeAdapterCompatible, Transform
@@ -51,6 +52,11 @@ class DataLoaderFactory:
             **kwargs: Additional keyword arguments to use for predefined datasets. Passed to
                 Dataset.get_dataloader()
         """
+        if config.nsdf is not None:
+            if config.path is None:
+                raise ValueError("An nsdf dataset needs datasets[].path")
+            return NSDFScanDataset(config.path, config.name, config.nsdf)
+
         dataset_path = config.path
         file_format = config.format
         remap = config.parser

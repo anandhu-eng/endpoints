@@ -14,6 +14,7 @@
 # limitations under the License.
 
 from .extractor import Extractor, FunctionCallExtractor
+from .nsdf_scorer import NSDFReconstructionScorer  # noqa: F401  # registers scorer
 
 try:
     from .bfcl_v4_scorer import BFCLv4Scorer  # noqa: F401  # optional dep

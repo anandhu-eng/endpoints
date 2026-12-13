@@ -91,17 +91,20 @@ def test_server_tpot_ns(window_ns, completion_tokens, expected):
     assert server_tpot_ns(window_ns, completion_tokens) == expected
 
 
+_NO_USAGE_API_TYPES = (APIType.VIDEOGEN, APIType.NSDF_SCAN)
+
+
 @pytest.mark.parametrize("configured", list(TokenCountSource))
-def test_effective_basis_forces_client_for_videogen(configured):
-    assert (
-        effective_token_count_source(configured, APIType.VIDEOGEN)
-        is TokenCountSource.CLIENT
-    )
+@pytest.mark.parametrize("api_type", _NO_USAGE_API_TYPES, ids=lambda t: t.value)
+def test_effective_basis_forces_client_without_usage(configured, api_type):
+    assert effective_token_count_source(configured, api_type) is TokenCountSource.CLIENT
 
 
 @pytest.mark.parametrize("configured", list(TokenCountSource))
 @pytest.mark.parametrize(
-    "api_type", [t for t in APIType if t is not APIType.VIDEOGEN], ids=lambda t: t.value
+    "api_type",
+    [t for t in APIType if t not in _NO_USAGE_API_TYPES],
+    ids=lambda t: t.value,
 )
 def test_effective_basis_keeps_configured_otherwise(configured, api_type):
     assert effective_token_count_source(configured, api_type) is configured

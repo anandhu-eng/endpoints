@@ -66,6 +66,7 @@ ADAPTER_MAP = {
     APIType.OPENAI_COMPLETIONS: "inference_endpoint.openai.completions_adapter.OpenAITextCompletionsAdapter",
     APIType.SGLANG: "inference_endpoint.sglang.adapter.SGLangGenerateAdapter",
     APIType.VIDEOGEN: "inference_endpoint.videogen.adapter.VideoGenAdapter",
+    APIType.NSDF_SCAN: "inference_endpoint.nsdf.adapter.NSDFScanAdapter",
 }
 
 ACCUMULATOR_MAP = {
@@ -73,6 +74,7 @@ ACCUMULATOR_MAP = {
     APIType.OPENAI_COMPLETIONS: "inference_endpoint.openai.accumulator.OpenAISSEAccumulator",
     APIType.SGLANG: "inference_endpoint.sglang.accumulator.SGLangSSEAccumulator",
     APIType.VIDEOGEN: "inference_endpoint.videogen.adapter.VideoGenAccumulator",
+    APIType.NSDF_SCAN: "inference_endpoint.nsdf.adapter.NSDFScanAccumulator",
 }
 
 

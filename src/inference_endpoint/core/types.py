@@ -42,6 +42,7 @@ class APIType(str, Enum):
     OPENAI_COMPLETIONS = "openai_completions"
     SGLANG = "sglang"
     VIDEOGEN = "videogen"
+    NSDF_SCAN = "nsdf_scan"
 
     def default_route(self) -> str:
         """Return the default relative URL path for this API type."""
@@ -54,6 +55,8 @@ class APIType(str, Enum):
                 return "generate"
             case APIType.VIDEOGEN:
                 return "v1/videos/generations"
+            case APIType.NSDF_SCAN:
+                return "v1/scan"
             case _:
                 raise ValueError(f"Invalid API type: {self}")
 
@@ -475,7 +478,9 @@ class QueryResult(
         The completed_at field is intentionally set internally to prevent
         benchmark result manipulation. Users must not override this timestamp.
 
-        gc=False: Safe because metadata contains only scalar key-value pairs.
+        gc=False: Safe because metadata holds only acyclic values that are never
+        changed after construction: scalar key-value pairs, plus (for
+        api_type nsdf_scan) one nested dict of numbers and float lists.
         Do NOT store cyclic references in metadata or response_output fields.
 
         omit_defaults=True: Has no effect together with array_like=True, which always

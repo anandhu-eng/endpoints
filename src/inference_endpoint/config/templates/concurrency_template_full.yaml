@@ -31,6 +31,7 @@ datasets:  # Dataset configs
   generate_params: null  # Dataset-specific parameters passed to the generate() method
   accuracy_config: null  # Accuracy evaluation settings
   agentic_inference: null  # Agentic inference conversation configuration
+  nsdf: null  # NSDF closed-loop scan configuration
   generation_config_override: null  # Per-dataset overrides for the top-level model_params (sparse — only the fields you want to override). Merged on top of BenchmarkConfig.model_params at dataset-load time. Useful for MLPerf-style runs where accuracy and performance use different output budgets in the same fleet, e.g. generation_config_override: {max_new_tokens: 32768, temperature: 0.0}. NOTE: per-run/identity keys (`name`, `streaming`, `tokenizer_name`) are rejected here — set them on top-level model_params.
 - name: accuracy
   type: accuracy  # Dataset purpose: performance or accuracy | options: performance, accuracy
@@ -43,11 +44,12 @@ datasets:  # Dataset configs
     system: system_prompt
   generate_params: null  # Dataset-specific parameters passed to the generate() method
   accuracy_config:  # Accuracy evaluation settings
-    eval_method: pass_at_1  # Scorer method | options: pass_at_1, string_match, rouge, code_bench_scorer, shopify_category_f1, agentic_inference_inline, vbench, bfcl_v4, legacy_mlperf_deepseek_r1, swe_bench_scorer
+    eval_method: pass_at_1  # Scorer method | options: pass_at_1, string_match, rouge, code_bench_scorer, shopify_category_f1, agentic_inference_inline, vbench, bfcl_v4, legacy_mlperf_deepseek_r1, swe_bench_scorer, nsdf_reconstruction
     ground_truth: ground_truth  # Ground truth column name
     extractor: boxed_math_extractor  # Answer extractor (abcd_extractor, boxed_math_extractor, identity_extractor, python_code_extractor)
     num_repeats: 1  # Repeat dataset N times for evaluation
   agentic_inference: null  # Agentic inference conversation configuration
+  nsdf: null  # NSDF closed-loop scan configuration
   generation_config_override: null  # Per-dataset overrides for the top-level model_params (sparse — only the fields you want to override). Merged on top of BenchmarkConfig.model_params at dataset-load time. Useful for MLPerf-style runs where accuracy and performance use different output budgets in the same fleet, e.g. generation_config_override: {max_new_tokens: 32768, temperature: 0.0}. NOTE: per-run/identity keys (`name`, `streaming`, `tokenizer_name`) are rejected here — set them on top-level model_params.
 settings:
   runtime:
@@ -57,7 +59,7 @@ settings:
     scheduler_random_seed: 42  # Scheduler RNG seed
     dataloader_random_seed: 42  # Dataloader RNG seed (sample shuffle; agentic conversation order)
   load_pattern:
-    type: concurrency  # Load pattern type | options: max_throughput, poisson, concurrency, agentic_inference, burst, step
+    type: concurrency  # Load pattern type (closed_loop: NSDF scans, config file only) | options: max_throughput, poisson, concurrency, agentic_inference, closed_loop, burst, step
     target_qps: null  # Target QPS
     target_concurrency: 32  # Concurrent requests
   client:
@@ -114,7 +116,7 @@ endpoint_config:
   endpoints:  # Endpoint URL(s). Must include scheme, e.g. 'http://host:port'.
   - http://localhost:8000
   api_key: null  # API key
-  api_type: openai  # API type: openai, sglang, or videogen | options: openai, openai_completions, sglang, videogen
+  api_type: openai  # API type: openai, sglang, or videogen | options: openai, openai_completions, sglang, videogen, nsdf_scan
 report_dir: null  # Report output directory
 verbose: false  # Enable verbose logging
 enable_cpu_affinity: true  # NUMA-aware CPU pinning
