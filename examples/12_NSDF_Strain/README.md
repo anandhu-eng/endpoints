@@ -85,8 +85,40 @@ It listens on `127.0.0.1` only, which is what `nsdf_strain.yaml` expects.
 inference-endpoint benchmark from-config --config nsdf_strain.yaml
 ```
 
-Results are in `<report_dir>/nsdf/` (NSDF file names) and the usual Endpoints
-report files.
+Results go to `report_dir` (set in `nsdf_strain.yaml`). The `nsdf/` folder holds
+the NSDF results, in NSDF's own file names and layout. The other files are the
+usual Endpoints report files.
+
+```text
+<report_dir>/
+├── config.yaml                  # the full config the run used
+├── events.jsonl                 # Endpoints event log (one line per event)
+├── report.txt                   # Endpoints text report
+├── sample_idx_map.json          # Endpoints sample index list
+├── performance/
+│   └── result_summary.json      # Endpoints speed summary (request counts, latency)
+├── metrics/
+│   └── final_snapshot.json      # Endpoints raw metrics at the end of the run
+├── accuracy/
+│   └── accuracy_results.json    # Endpoints accuracy file
+└── nsdf/                        # NSDF results
+    ├── result_summary.json      # main summary: speed, every scan's result, and
+    │                            #   mean/median/min/max per map and method
+    ├── performance.json         # scans per second, step latency p50/p90/p95,
+    │                            #   planned, failed and stopped scans
+    ├── accuracy_results.json    # worst and mean final NRMSE, pass/fail check
+    ├── endpoint_system.json     # what the NSDF server reported about itself
+    └── scans/
+        └── <map>/<method>/
+            └── seed<N>-repeat<M>/          # one folder per scan
+                ├── events.jsonl            # one line per step: point, value,
+                │                           #   errors, times, stage travel
+                ├── summary.json            # the scan's final error and totals
+                └── forecasts.npz           # the model's guess and uncertainty
+                                            #   for every point at every step
+```
+
+With the example config (10 seeds × 3 repeats) there are 30 scan folders.
 
 ## 4. Run several maps, methods or concurrency levels
 
@@ -97,6 +129,14 @@ python sweep.py --config nsdf_strain.yaml --out sweep \
 
 `sweep/sweep_summary.json` merges every run. The script exits non-zero if any
 scan failed.
+
+```text
+sweep/
+├── sweep_summary.json           # all runs merged
+├── <map>-<method>-c<N>.yaml     # config written for each run
+├── <map>-<method>-c<N>.log      # console output of each run
+└── <map>-<method>-c<N>/         # each run's report_dir (layout as in step 3)
+```
 
 ## Notes
 
